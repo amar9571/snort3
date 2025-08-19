@@ -170,7 +170,8 @@ enum HostType : std::uint32_t
     HOST_TYPE_ROUTER,
     HOST_TYPE_BRIDGE,
     HOST_TYPE_NAT,
-    HOST_TYPE_LB
+    HOST_TYPE_LB,
+    HOST_TYPE_PROXY
 };
 
 class HostMac_t : public HostMac
@@ -203,8 +204,12 @@ class SO_PUBLIC HostTracker
 {
 public:
 
-    typedef std::pair<uint16_t, bool> NetProto_t;
-    typedef std::pair<uint8_t, bool> XProto_t;
+    // Tuple elements: (port/proto, seen, count)
+    using NetProto_t = std::tuple<uint16_t, bool, size_t>;
+    using XProto_t = std::tuple<uint8_t, bool, size_t>;
+
+    // Tuple elements: (fqdn, count)
+    using Fqdn_t = std::tuple<std::string, size_t>;
 
     HostTracker();
 
@@ -227,8 +232,8 @@ public:
         std::vector<uint16_t> out_protos;
         std::lock_guard<std::mutex> lck(host_tracker_lock);
         for (const auto& proto : network_protos)
-            if ( proto.second )
-                out_protos.emplace_back(proto.first);
+            if ( std::get<1>(proto) )  // Check if seen is true
+                out_protos.emplace_back(std::get<0>(proto));  // Get the port
         return out_protos;
     }
 
@@ -237,8 +242,8 @@ public:
         std::vector<uint16_t> out_protos;
         std::lock_guard<std::mutex> lck(host_tracker_lock);
         for (const auto& proto : xport_protos)
-            if ( proto.second )
-                out_protos.emplace_back(proto.first);
+            if ( std::get<1>(proto) )  // Check if seen is true
+                out_protos.emplace_back(std::get<0>(proto));  // Get the protocol
         return out_protos;
     }
 
@@ -298,6 +303,8 @@ public:
 
     bool add_network_proto(const uint16_t type);
     bool add_xport_proto(const uint8_t type);
+
+    bool add_fqdn(const std::string& fqdn);
 
     // Appid may not be identified always. Inferred means dynamic/runtime
     // appid detected from one flow to another flow such as BitTorrent.
@@ -446,6 +453,7 @@ private:
     std::list<HostMac_t, HostCacheAllocIp<HostMac_t>> macs;
     std::vector<NetProto_t, HostCacheAllocIp<NetProto_t>> network_protos;
     std::vector<XProto_t, HostCacheAllocIp<XProto_t>> xport_protos;
+    std::vector<Fqdn_t, HostCacheAllocIp<Fqdn_t>> fqdns;
     std::vector<HostApplication, HostAppAllocator> services;
     std::vector<HostClient, HostClientAllocator> clients;
     std::set<uint32_t, std::less<uint32_t>, HostCacheAllocIp<uint32_t>> tcp_fpids;

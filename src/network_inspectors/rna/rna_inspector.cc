@@ -34,9 +34,12 @@
 #include "protocols/packet.h"
 #include "pub_sub/appid_event_ids.h"
 #include "pub_sub/dhcp_events.h"
+#include "pub_sub/http_event_ids.h"
+#include "pub_sub/http_events.h"
 #include "pub_sub/intrinsic_event_ids.h"
 #include "pub_sub/rna_events.h"
 #include "pub_sub/smb_events.h"
+#include "pub_sub/dns_events.h"
 #include "pub_sub/stream_event_ids.h"
 
 #include "rna_cpe_os.h"
@@ -92,7 +95,7 @@ RnaInspector::~RnaInspector()
     }
 }
 
-bool RnaInspector::configure(SnortConfig*)
+bool RnaInspector::configure(SnortConfig* sc)
 {
     if (!RnaConfig::pub_id)
         RnaConfig::pub_id = DataBus::get_id(rna_pub_key);
@@ -117,6 +120,10 @@ bool RnaInspector::configure(SnortConfig*)
 
     DataBus::subscribe_network( external_pub_key, ExternalEventIds::CPE_OS_INFO, new RnaCPEOSInfoEventHandler(*pnd) );
     DataBus::subscribe_network( netflow_pub_key, NetFlowEventIds::DATA, new RnaNetFlowEventHandler(*pnd) );
+
+    DataBus::subscribe_network( dns_pub_key, DnsEventIds::DNS_RESPONSE_DATA, new RnaDnsResponseEventHandler(*pnd));
+
+    DataBus::subscribe_global( http_pub_key, HttpEventIds::REQUEST_HEADER, new RnaHttpProxyDetectionEventHandler(*pnd), *sc);
 
     if (rna_conf && rna_conf->log_when_idle)
         DataBus::subscribe_network(intrinsic_pub_key, IntrinsicEventIds::THREAD_IDLE, new RnaIdleEventHandler(*pnd) );

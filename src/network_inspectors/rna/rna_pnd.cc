@@ -36,6 +36,9 @@
 #include "protocols/icmp6.h"
 #include "protocols/protocol_ids.h"
 #include "pub_sub/rna_events.h"
+#include "pub_sub/dns_events.h"
+#include "pub_sub/http_events.h"
+#include "detection/detection_engine.h"
 
 #include "rna_app_discovery.h"
 #include "rna_cpe_os.h"
@@ -518,6 +521,65 @@ void RnaPnd::analyze_smb_fingerprint(DataEvent& event)
         const auto& src_mac = layer::get_eth_layer(p)->ether_src;
 
         logger.log(RNA_EVENT_NEW, NEW_OS, p, &rt, src_ip_ptr, src_mac, fp, packet_time());
+    }
+}
+
+void RnaPnd::analyze_dns_response(DataEvent& event)
+{
+    const Packet* p = event.get_packet();
+    const auto& src_ip = p->ptrs.ip_api.get_src();
+    if ( !filter.is_host_monitored(p, nullptr, src_ip) )
+        return;
+
+    DnsResponseDataEvents& dns_event = (DnsResponseDataEvents&)event;
+    IPFqdnCacheItem ip_fqdn_cache_item;
+    dns_event.get_dns_data(ip_fqdn_cache_item);
+
+    for ( auto &ip_addr : ip_fqdn_cache_item.ips)
+    {
+        bool new_host = false;
+        auto ht = find_or_create_host_tracker(ip_addr, new_host);
+        if (!new_host)
+            ht->update_last_seen();
+    
+        for ( auto &fqdn : ip_fqdn_cache_item.fqdns)
+            ht->add_fqdn(fqdn.fqdn);
+    }
+}
+
+void RnaPnd::analyze_http_proxy_headers(DataEvent& event)
+{
+    const Packet* p = DetectionEngine::get_current_packet();
+    if (!p)
+        return;
+        
+    const auto& src_ip = p->ptrs.ip_api.get_src();
+    if ( !filter.is_host_monitored(p, nullptr, src_ip) )
+        return;
+
+    HttpEvent& http_event = static_cast<HttpEvent&>(event);
+    
+    // Check for X-Forwarded-For header using get_trueip_addr()
+    int32_t xff_length = 0;
+    const uint8_t* xff_header = http_event.get_trueip_addr(xff_length);
+    
+    // If X-Forwarded-For header is present, mark this host as a proxy
+    if ( xff_header && xff_length > 0 )
+    {
+        // Create/update host entry for the source IP (proxy server)
+        bool new_host = false;
+        auto ht = find_or_create_host_tracker(*src_ip, new_host);
+        if (!new_host)
+            ht->update_last_seen();
+
+        // Set host type to PROXY if not already set to a more specific type
+        if ( ht->get_host_type() == HOST_TYPE_HOST )
+        {
+            ht->set_host_type(HOST_TYPE_PROXY);
+            const uint8_t* src_mac = layer::get_eth_layer(p)->ether_src;
+            logger.log(RNA_EVENT_CHANGE, CHANGE_HOST_TYPE, p, &ht, 
+                       (const struct in6_addr*) src_ip->get_ip6_ptr(), src_mac);
+        }
     }
 }
 

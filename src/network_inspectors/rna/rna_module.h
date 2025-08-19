@@ -54,6 +54,7 @@ struct RnaStats
     PegCount dhcp_data;
     PegCount dhcp_info;
     PegCount smb;
+    PegCount dns_resp;
     PegCount netflow_record;
     PegCount total_events_in_interval;
     PegCount total_packets_in_interval;

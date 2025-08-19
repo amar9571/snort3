@@ -170,3 +170,21 @@ void RnaNetFlowEventHandler::handle(DataEvent& event, Flow*)
     update_rna_pkt_stats(event);
     pnd.analyze_netflow(event);
 }
+
+void RnaDnsResponseEventHandler::handle(DataEvent& event, Flow*)
+{
+    // cppcheck-suppress unreadVariable
+    Profile profile(rna_perf_stats);
+    ++rna_stats.dns_resp;
+    update_rna_pkt_stats(event);
+    pnd.analyze_dns_response(event);
+}
+
+void RnaHttpProxyDetectionEventHandler::handle(DataEvent& event, Flow*)
+{
+    // cppcheck-suppress unreadVariable
+    Profile profile(rna_perf_stats);
+    ++rna_stats.other_packets;  // Track HTTP proxy detection events
+    // update_rna_pkt_stats(event);
+    pnd.analyze_http_proxy_headers(event);
+}
