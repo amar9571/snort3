@@ -135,6 +135,9 @@ public:
     bool analyze_netflow(snort::DataEvent&);
     void analyze_netflow_host(snort::NetFlowEvent*);
     void analyze_netflow_service(snort::NetFlowEvent*);
+    void analyze_dns_response(snort::DataEvent&);
+    void analyze_http_proxy_headers(snort::DataEvent&);
+
 
     // generate change event for all hosts in the ip cache
     void generate_change_host_update();

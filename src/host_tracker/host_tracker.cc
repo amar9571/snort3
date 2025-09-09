@@ -72,19 +72,23 @@ bool HostTracker::add_network_proto(const uint16_t type)
 
     for ( auto& proto : network_protos )
     {
-        if ( proto.first == type )
+        if ( std::get<0>(proto) == type )
         {
-            if ( proto.second )
+            if ( std::get<1>(proto) )
+            {
+                std::get<2>(proto)++;  // Increment count
                 return false;
+            }
             else
             {
-                proto.second = true;
+                std::get<1>(proto) = true;  // Mark as seen
+                std::get<2>(proto) = 1;     // Reset count to 1
                 return true;
             }
         }
     }
 
-    network_protos.emplace_back(type, true);
+    network_protos.emplace_back(type, true, 1);  // (port, seen=true, count=1)
     return true;
 }
 
@@ -94,19 +98,40 @@ bool HostTracker::add_xport_proto(const uint8_t type)
 
     for ( auto& proto : xport_protos )
     {
-        if ( proto.first == type )
+        if ( std::get<0>(proto) == type )
         {
-            if ( proto.second )
+            if ( std::get<1>(proto) )
+            {
+                std::get<2>(proto)++;  // Increment count
                 return false;
+            }
             else
             {
-                proto.second = true;
+                std::get<1>(proto) = true;  // Mark as seen
+                std::get<2>(proto) = 1;     // Reset count to 1
                 return true;
             }
         }
     }
 
-    xport_protos.emplace_back(type, true);
+    xport_protos.emplace_back(type, true, 1);  // (proto, seen=true, count=1)
+    return true;
+}
+
+bool HostTracker::add_fqdn(const std::string&  fqdn)
+{
+    lock_guard<mutex> lck(host_tracker_lock);
+
+    for ( auto& fqdn_iter : fqdns )
+    {
+        if ( std::get<0>(fqdn_iter) == fqdn )
+        {
+            std::get<1>(fqdn_iter)++;  // Increment count
+            return false;
+        }
+    }
+
+    fqdns.emplace_back(fqdn, 1); // (fqdn, count = 1)
     return true;
 }
 
@@ -560,9 +585,9 @@ HostApplication* HostTracker::find_and_add_service_no_lock(Port port, IpProtocol
                 {
                     s.visibility = true;
                     num_visible_services++;
+                    s.hits = 1;  // Initialize hits for newly visible service
                 }
-                else
-                    s.hits = 0;
+                // Don't reset hits for existing visible services
             }
             else if ( s.last_seen == 0 )
             {
@@ -835,10 +860,10 @@ bool HostTracker::set_visibility(bool v)
     if ( old_visibility != visibility )
     {
         for ( auto& proto : network_protos )
-            proto.second = false;
+            std::get<1>(proto) = false;
 
         for ( auto& proto : xport_protos )
-            proto.second = false;
+            std::get<1>(proto) = false;
 
         for ( auto& mac_t : macs )
             mac_t.visibility = false;
@@ -885,11 +910,11 @@ bool HostTracker::set_network_proto_visibility(uint16_t proto, bool v)
 {
     std::lock_guard<std::mutex> lck(host_tracker_lock);
     auto it = std::find_if(network_protos.begin(), network_protos.end(),
-        [proto](const HostTracker::NetProto_t&pp)
-        { return pp.first == proto; });
+        [proto](const HostTracker::NetProto_t& pp)
+        { return std::get<0>(pp) == proto; });
     if (it != network_protos.end())
     {
-        (*it).second = v;
+        std::get<1>(*it) = v;  // Update the 'seen' flag
         return true;
     }
     return false;
@@ -900,10 +925,10 @@ bool HostTracker::set_xproto_visibility(uint8_t proto, bool v)
     std::lock_guard<std::mutex> lck(host_tracker_lock);
     auto it = std::find_if(xport_protos.begin(), xport_protos.end(),
         [proto](const HostTracker::XProto_t& pp)
-        { return pp.first == proto; });
+        { return std::get<0>(pp) == proto; });
     if (it != xport_protos.end())
     {
-        (*it).second = v;
+        std::get<1>(*it) = v;  // Update the 'seen' flag
         return true;
     }
     return false;
@@ -1171,7 +1196,7 @@ static inline string to_mac_string(const uint8_t* mac)
     return mac_addr;
 }
 
-static std::vector<std::string> host_types = { "Host", "Router", "Bridge", "NAT", "Load Balancer" };
+static std::vector<std::string> host_types = { "Host", "Router", "Bridge", "NAT", "Load Balancer", "Proxy" };
 
 static inline string& to_host_type_string(HostType type)
 {
@@ -1214,6 +1239,7 @@ void HostTracker::stringify(string& str)
             if ( s.appid != APP_ID_NONE )
             {
                 str += ", appid: " + to_string(s.appid);
+                str += " (x" + to_string(s.hits) + ")";
                 if ( s.inferred_appid )
                     str += ", inferred";
             }
@@ -1274,28 +1300,28 @@ void HostTracker::stringify(string& str)
     }
 
     if ( any_of(network_protos.begin(), network_protos.end(),
-        [] (const NetProto_t& proto) { return proto.second; }) )
+        [] (const NetProto_t& proto) { return std::get<1>(proto); }) )
     {
         str += "\nnetwork proto: ";
         auto total = network_protos.size();
         while ( total-- )
         {
             const auto& proto = network_protos[total];
-            if ( proto.second == true )
-                str += to_string(proto.first) + (total? ", " : "");
+            if ( std::get<1>(proto) )
+                str += to_string(std::get<0>(proto)) + "(x" + to_string(std::get<2>(proto)) + ")" + (total? ", " : "");
         }
     }
 
     if ( any_of(xport_protos.begin(), xport_protos.end(),
-        [] (const XProto_t& proto) { return proto.second; }) )
+        [] (const XProto_t& proto) { return std::get<1>(proto); }) )
     {
         str += "\ntransport proto: ";
         auto total = xport_protos.size();
         while ( total-- )
         {
             const auto& proto = xport_protos[total];
-            if ( proto.second == true )
-                str += to_string(proto.first) + (total? ", " : "");
+            if ( std::get<1>(proto) )
+                str += to_string(std::get<0>(proto)) + "(x" + to_string(std::get<2>(proto)) + ")" + (total? ", " : "");
         }
     }
 
@@ -1340,4 +1366,15 @@ void HostTracker::stringify(string& str)
 
     if ( !netbios_name.empty() )
         str += "\nnetbios name: " + netbios_name;
+
+    // Add FQDN information
+    if ( !fqdns.empty() )
+    {
+        str += "\nfqdns: ";
+        auto total = fqdns.size();
+        for ( const auto& fqdn : fqdns )
+        {
+            str += std::get<0>(fqdn) + " (x" + to_string(std::get<1>(fqdn)) + ")" + (--total ? ", " : "");
+        }
+    }
 }
